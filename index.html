@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>海岛小屋</title>
+<meta name="claude:search" content="一个卡通黑边画风的 3D 海岛小屋场景，有红瓦房子、树、石头、码头和小帆船。可以拖动旋转和缩放观看。也可以叫小岛模型或卡通渲染立体场景。">
+<style>
+:root{--sky1:#8fd3ff;--sky2:#eaf9ff;--ink:#1c1414;--chip:#fff;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--sky1:#14213f;--sky2:#3d6394;--ink:#f4f1ff;--chip:#1d2740;color-scheme:dark}}
+:root[data-theme="dark"]{--sky1:#14213f;--sky2:#3d6394;--ink:#f4f1ff;--chip:#1d2740;color-scheme:dark}
+html,body{margin:0;height:100%;overflow:hidden}
+body{background:linear-gradient(var(--sky1),var(--sky2));font-family:"PingFang SC","Microsoft YaHei",sans-serif}
+canvas{position:fixed;inset:0;touch-action:none}
+#tip{position:fixed;z-index:1;left:50%;bottom:0;transform:translateX(-50%);margin-bottom:calc(14px + env(safe-area-inset-bottom,0px));padding:6px 14px;border:2px solid var(--ink);border-radius:99px;background:var(--chip);color:var(--ink);font-size:13px;white-space:nowrap;pointer-events:none}
+</style>
+</head>
+<body>
+<div id="tip">拖动旋转，双指缩放</div>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+(function(){
+const tip=document.getElementById('tip');
+if(!window.THREE||!THREE.OrbitControls){tip.textContent='3D 组件没有加载成功，请刷新';return}
+const T=THREE,PI=Math.PI,{sin,cos,atan2,max,min}=Math;
+let R;
+try{R=new T.WebGLRenderer({antialias:true,alpha:true})}catch(e){tip.textContent='这个设备暂时无法显示 3D';return}
+const W=innerWidth||390,Hh=innerHeight||700;
+R.setPixelRatio(min(devicePixelRatio,2));R.setSize(W,Hh);
+R.shadowMap.enabled=true;R.shadowMap.type=T.PCFSoftShadowMap;
+document.body.appendChild(R.domElement);
+const scene=new T.Scene(),cam=new T.PerspectiveCamera(35,W/Hh,1,300);
+scene.add(new T.AmbientLight(0xffffff,.42));
+const sun=new T.DirectionalLight(0xfff2dd,.72);sun.position.set(8,15,9);sun.castShadow=true;
+sun.shadow.mapSize.set(2048,2048);
+Object.assign(sun.shadow.camera,{left:-13,right:13,top:13,bottom:-13,near:1,far:45});
+sun.shadow.camera.updateProjectionMatrix();sun.shadow.bias=-.0004;sun.shadow.normalBias=.03;scene.add(sun);
+
+/* 卡通分层光影 + 黑色描边 */
+const grad=new T.DataTexture(new Uint8Array([135,135,135,135,135,135,205,205,205,255,255,255]),4,1,T.RGBFormat);
+grad.minFilter=grad.magFilter=T.NearestFilter;grad.needsUpdate=true;
+const M={},mat=c=>M[c]||(M[c]=new T.MeshToonMaterial({color:c,gradientMap:grad}));
+const ink=new T.MeshBasicMaterial({color:0x1c1414,side:T.BackSide});
+function hull(g,t){
+  const o=new T.BufferGeometry().copy(g),p=o.attributes.position,n=o.attributes.normal,map=new Map(),keys=[],v=new T.Vector3();
+  for(let i=0;i<p.count;i++){
+    const k=[p.getX(i),p.getY(i),p.getZ(i)].map(a=>Math.round(a*500)).join();
+    keys.push(k);v.fromBufferAttribute(n,i);
+    if(!map.has(k))map.set(k,[]);
+    const a=map.get(k);if(!a.some(u=>u.dot(v)>.99))a.push(v.clone());
+  }
+  for(let i=0;i<p.count;i++){
+    const a=map.get(keys[i]),s=new T.Vector3();a.forEach(u=>s.add(u));s.normalize();
+    s.multiplyScalar(t/max(s.dot(a[0]),.5));
+    p.setXYZ(i,p.getX(i)+s.x,p.getY(i)+s.y,p.getZ(i)+s.z);
+  }
+  return o;
+}
+function add(g,c,x=0,y=0,z=0,o={}){
+  const m=new T.Mesh(g,mat(c));m.position.set(x,y,z);m.rotation.set(o.rx||0,o.ry||0,o.rz||0);
+  m.castShadow=m.receiveShadow=true;
+  const t=o.t===undefined?.045:o.t;if(t)m.add(new T.Mesh(hull(g,t),ink));
+  (o.p||scene).add(m);return m;
+}
+const B=(w,h,d)=>new T.BoxGeometry(w,h,d),C=(a,b,h,s=16)=>new T.CylinderGeometry(a,b,h,s),S=r=>new T.SphereGeometry(r,18,12);
+const V=(x,y,z)=>new T.Vector3(x,y,z);
+const group=(x,y,z,p=scene)=>{const g=new T.Group();g.position.set(x,y,z);p.add(g);return g};
+const tube=(pts,r,closed=false)=>new T.TubeGeometry(new T.CatmullRomCurve3(pts,closed),pts.length*4,r,7,closed);
+let seed=7;const rnd=()=>(seed=seed*16807%2147483647)/2147483647;
+
+/* 海水和小岛 */
+add(C(11,10.2,1.3,72),0x43bde3,0,-.65,0,{t:.07});
+const wob=a=>1+.07*sin(3*a+1)+.05*sin(5*a)+.03*sin(9*a+2);
+function warp(g){const p=g.attributes.position;for(let i=0;i<p.count;i++){const x=p.getX(i),z=p.getZ(i),k=wob(atan2(z,x));p.setXYZ(i,x*k,p.getY(i),z*k)}g.computeVertexNormals();return g}
+const G=.92;
+add(warp(C(6,6.45,.6,72)),0xf7d78f,0,.2,0);
+add(warp(C(4.7,4.95,.44,72)),0x7ecb57,0,.7,0);
+const white=new T.MeshBasicMaterial({color:0xffffff});
+const foam=[[6.55,6.85],[7.2,7.3]].map(([a,b])=>{const g=new T.RingGeometry(a,b,96);g.rotateX(-PI/2);const m=new T.Mesh(warp(g),white);m.position.y=.02;scene.add(m);return m});
+for(let i=0;i<22;i++){const a=i*2.4,r=8.2+rnd()*2.2;add(B(.25+rnd()*.5,.02,.07),0xdff6ff,cos(a)*r,.015,sin(a)*r,{ry:-a+PI/2,t:0})}
+
+/* 房子 */
+const H=group(-.8,G,-.8);H.rotation.y=.22;
+const h=(g,c,x,y,z,o={})=>add(g,c,x,y,z,Object.assign({p:H},o));
+h(B(3.1,.25,2.6),0xb8b2a8,0,.12,0);
+h(B(2.8,1.7,2.3),0xfff0cd,0,1.1,0);
+const tg=new T.ExtrudeGeometry(new T.Shape([new T.Vector2(-1.4,0),new T.Vector2(1.4,0),new T.Vector2(0,1.2)]),{depth:2.3,bevelEnabled:false});
+tg.translate(0,0,-1.15);h(tg,0xfff0cd,0,1.95,0);
+for(const x of[-1.4,1.4])for(const z of[-1.15,1.15])h(B(.15,1.7,.15),0x8d5a34,x,1.1,z);
+h(B(2.95,.13,2.45),0x8d5a34,0,1.95,0);
+const ra=atan2(1.2,1.4);
+for(const s of[-1,1]){
+  h(B(2.25,.1,2.9),0xa9332e,s*.88,2.49,0,{rz:-s*ra});
+  for(let r=0;r<5;r++)for(let c=0;c<7;c++){
+    const d=1.99-r*.42,off=.14+r*.006;
+    h(B(.5,.07,.38),(r+c)%2?0xee5d42:0xd9463a,s*(cos(ra)*d+sin(ra)*off),3.15-sin(ra)*d+cos(ra)*off,-1.243+c*.414+(r%2?.04:-.04),{rz:-s*(ra-.09),t:.028});
+  }
+}
+h(C(.12,.12,3.02,12),0x8f2a26,0,3.32,0,{rx:PI/2});
+h(B(.44,1.1,.44),0xc4705a,.75,2.95,-.55);
+h(B(.58,.13,.58),0x8d8782,.75,3.55,-.55);
+for(const[x,y]of[[-.08,3.38],[.09,3.2],[-.07,3.02]])h(B(.17,.08,.02),0x9e4f3f,.75+x,y,-.32,{t:.012});
+const smoke=[0,1,2,3].map(()=>{const m=h(S(.2),0xffffff,.75,3.9,-.55,{t:.025});m.castShadow=false;return m});
+h(B(.8,1.18,.08),0x8d5a34,0,.84,1.17);
+h(B(.62,1.06,.08),0x2e93a3,0,.79,1.21);
+for(const x of[-.1,.1])h(B(.025,1,.02),0x1f6f7d,x,.79,1.26,{t:0});
+h(S(.055),0xffd34d,.21,.78,1.29,{t:.02});
+h(B(1.05,.09,.5),0xd9463a,0,1.57,1.38,{rx:.38});
+h(B(.9,.14,.45),0xa9a39a,0,.1,1.5);
+function win(x,y,z,ry){
+  const w=group(x,y,z,H);w.rotation.y=ry;
+  const q=(g,c,x,y,z,t=.025)=>add(g,c,x,y,z,{p:w,t});
+  q(B(.62,.66,.08),0xfffaf0,0,0,0);
+  q(B(.48,.52,.09),0x8fdcff,0,0,.01,0);
+  q(B(.045,.52,.11),0xfffaf0,0,0,.01,.012);
+  q(B(.48,.045,.11),0xfffaf0,0,0,.01,.012);
+  for(const s of[-1,1]){q(B(.16,.66,.06),0x2e93a3,s*.41,0,.02);for(const k of[-.16,0,.16])q(B(.11,.03,.02),0x1f6f7d,s*.41,k,.06,0)}
+  q(B(.7,.15,.2),0x8d5a34,0,-.43,.1);
+  for(let i=0;i<5;i++){q(S(.06),0x4fae4a,-.25+i*.125,-.34,.13,.015);q(S(.055),[0xff6f91,0xffd34d,0xff5544][i%3],-.25+i*.125,-.28,.17,.015)}
+}
+win(-.9,1.15,1.17,0);win(.9,1.15,1.17,0);win(1.42,1.15,0,PI/2);win(-1.42,1.15,0,-PI/2);win(0,1.15,-1.17,PI);
+h(C(.23,.23,.08,24),0x8fdcff,0,2.45,1.16,{rx:PI/2,t:0});
+h(new T.TorusGeometry(.25,.055,10,28),0x8d5a34,0,2.45,1.2,{t:.022});
+h(B(.46,.035,.04),0x8d5a34,0,2.45,1.21,{t:0});h(B(.035,.46,.04),0x8d5a34,0,2.45,1.21,{t:0});
+
+/* 石板路和码头 */
+for(let i=0;i<6;i++){const k=i/5;add(C(.27,.3,.07,9),0xc9c3b6,-.35+2.5*k+(i%2?.12:-.12),G+.02,1.2+2.5*k,{ry:i,t:.025})}
+for(let i=0;i<13;i++)add(B(1.5,.12,.35),i%2?0xb97f48:0xcb9259,2.2,.62,4.4+i*.4,{t:.03});
+const posts=[5.1,6.5,7.9,9.25];
+for(const x of[1.42,2.98]){
+  for(const z of posts){add(C(.12,.14,1.3,10),0x7c502d,x,.35,z,{t:.035});add(C(.16,.16,.1,10),0x5e3b21,x,1.04,z,{t:.03})}
+  for(let i=0;i<3;i++){const z=posts[i],n=posts[i+1];add(tube([V(x,.93,z),V(x,.73,(z+n)/2),V(x,.93,n)],.03),0xf0dcab,0,0,0,{t:.018})}
+}
+add(C(.25,.25,.56,14),0xa4602f,1.8,.96,8.55);
+for(const y of[.8,1.12])add(C(.27,.27,.06,14),0x4b4b55,1.8,y,8.55,{t:.015});
+add(B(.45,.45,.45),0xdca660,2.6,.9,5.6,{ry:.4});
+add(B(.52,.08,.52),0xb97f48,2.6,1.15,5.6,{ry:.4,t:.025});
+add(C(.05,.06,1.5,8),0x3c3a44,1.42,1.75,9.25);
+add(B(.26,.3,.26),0xffe27a,1.42,2.6,9.25);
+add(new T.ConeGeometry(.27,.22,4),0x3c3a44,1.42,2.87,9.25,{ry:PI/4});
+
+/* 小帆船 */
+const boat=group(4.15,-.12,7.7),b=(g,c,x=0,y=0,z=0,o={})=>add(g,c,x,y,z,Object.assign({p:boat},o));
+const sh=new T.Shape();sh.moveTo(0,1.55);sh.bezierCurveTo(.5,1.15,.86,.4,.76,-.55);sh.lineTo(.55,-1.2);sh.lineTo(-.55,-1.2);sh.lineTo(-.76,-.55);sh.bezierCurveTo(-.86,.4,-.5,1.15,0,1.55);
+const deck=d=>{const g=new T.ExtrudeGeometry(sh,{depth:d,bevelEnabled:false,curveSegments:14});g.rotateX(-PI/2);return g};
+const hg=deck(.62),hp=hg.attributes.position;
+for(let i=0;i<hp.count;i++)if(hp.getY(i)<.1){hp.setX(i,hp.getX(i)*.6);hp.setZ(i,hp.getZ(i)*.82)}
+hg.computeVertexNormals();b(hg,0xe8503f);
+const inner=deck(.04);inner.scale(.8,1,.85);b(inner,0xc98a50,0,.63,0,{t:.02});
+const rim=(k,y)=>{const q=sh.getPoints(14).map(v=>V(v.x*k,y,-v.y*(k<1?.93:1)));q.pop();return q};
+b(tube(rim(1,.63),.07,true),0xfff2d8,0,0,0,{t:.03});
+b(tube(rim(.84,.32),.04,true),0xfff2d8,0,0,0,{t:.012});
+for(const z of[-.45,.6])b(B(1.15,.09,.24),0x8d5a34,0,.74,z,{t:.025});
+b(C(.055,.07,2.7,8),0x7c502d,0,1.95,-.15,{t:.03});
+function sail(v0,v1,d){const g=new T.BoxGeometry(1,1,d,10,10,1),p=g.attributes.position;
+  for(let i=0;i<p.count;i++){const u=p.getX(i)+.5,v=v0+(p.getY(i)+.5)*(v1-v0);p.setXYZ(i,u*1.3*(1-.95*v),v*2.2,p.getZ(i)+.24*sin(PI*u)*(1-v))}
+  g.computeVertexNormals();return g}
+b(sail(0,1,.035),0xfff8ea,0,.98,-.08,{ry:-PI/2,t:.03});
+b(sail(.26,.42,.06),0xe8503f,0,.98,-.08,{ry:-PI/2,t:0});
+const flag=new T.ConeGeometry(.17,.55,3);flag.rotateX(PI/2);flag.scale(.18,1,1);
+b(flag,0xffd34d,0,3.18,.13,{t:.025});
+add(tube([V(2.98,.98,7.9),V(3.2,.45,7.72),V(3.45,.52,7.5)],.025),0xf0dcab,0,0,0,{t:.015});
+
+/* 树 */
+function tree(x,z,s){const g=group(x,G,z);g.scale.setScalar(s);const q=(geo,c,x,y,z,o={})=>add(geo,c,x,y,z,Object.assign({p:g},o));
+  q(C(.14,.25,1.25,10),0x8d5a34,0,.6,0);q(C(.06,.09,.6,8),0x8d5a34,.25,1.05,0,{rz:-.8});
+  [[0,1.75,0,.72],[.55,1.45,.1,.46],[-.55,1.5,-.1,.52],[.08,2.3,0,.5],[0,1.5,.48,.42],[-.05,1.6,-.5,.45]].forEach(([x,y,z,r],i)=>q(S(r),i%2?0x5cbf55:0x43a648,x,y,z));
+  for(const[x,y,z]of[[.25,1.9,.68],[-.8,1.6,.33],[.92,1.5,.36],[-.2,2.45,.42]])q(S(.09),0xff4d4d,x,y,z,{t:.02})}
+function pine(x,z,s){const g=group(x,G,z);g.scale.setScalar(s);
+  add(C(.12,.17,.7,10),0x8d5a34,0,.33,0,{p:g});
+  [[.9,1.05,1],[.72,.95,1.52],[.52,.85,2.02]].forEach(([r,ht,y],i)=>add(new T.ConeGeometry(r,ht,11),[0x2b8a57,0x349c5e,0x40ad66][i],0,y,0,{p:g}))}
+tree(2.5,-1.7,1.1);tree(.7,-3.5,.8);pine(-3.3,-1.5,1.05);pine(-2.1,-3.3,.9);pine(3.4,.3,.7);
+const P=group(-4.1,.5,3.3);
+for(let i=0;i<8;i++)add(C(.12-i*.004,.17-i*.005,.36,9),i%2?0xa9743f:0x946230,.018*i*i,.16+i*.3,0,{p:P,rz:-Math.atan(.12*i),t:.03});
+const lf=new T.BoxGeometry(1,.035,1,10,1,2),lp=lf.attributes.position;
+for(let i=0;i<lp.count;i++){const u=lp.getX(i)+.5,z=lp.getZ(i),w=.62*Math.pow(max(0,sin(PI*min(u,.97))),.7)+.03;
+  lp.setXYZ(i,u*1.9,lp.getY(i)+.75*u-1.25*u*u-Math.abs(z)*.25,z*w)}
+lf.computeVertexNormals();
+for(let i=0;i<7;i++)add(lf,i%2?0x35a853:0x52c25c,.98,2.42,0,{p:P,ry:i*PI*2/7,t:.025});
+for(const[x,z]of[[.83,.14],[1.12,.08],[.98,-.15]])add(S(.15),0x8a5a2b,x,2.27,z,{p:P,t:.025});
+
+/* 石头、花草、栅栏、云 */
+[[4.4,.7,-2.6,.6],[4.95,.58,-1.85,.32],[-5.1,.62,.3,.55],[-5,.55,1.1,.3],[.2,.55,5.25,.32],[-7.9,.1,3.4,.75],[-7,.05,4.3,.36],[7.6,.1,-3.6,.7],[8.2,0,-2.8,.3],[-2.5,1.04,2.9,.28]].forEach(([x,y,z,s])=>{
+  const g=new T.DodecahedronGeometry(s,0);g.scale(1,.68,.85);g.rotateY(x*3+z);g.rotateZ(rnd()*.3-.15);add(g,rnd()>.5?0x9aa4b0:0xb4bbc4,x,y,z)});
+for(let i=0,n=0;i<300&&n<44;i++){
+  const a=rnd()*6.283,r=Math.sqrt(rnd())*4.2,x=cos(a)*r,z=sin(a)*r;
+  if((x>-2.9&&x<1.3&&z>-2.6&&z<1.4)||Math.abs(x-z+1.55)<.7)continue;n++;
+  if(n%2){for(let j=-1;j<2;j++)add(new T.ConeGeometry(.055,.26-Math.abs(j)*.07,5),0x4fa83d,x+j*.08,G+.1,z,{rz:-j*.4,t:.016})}
+  else{add(C(.018,.018,.2,5),0x3f8f35,x,G+.09,z,{t:.01});add(S(.085),[0xffffff,0xff7aa2,0xffd43b][(n/2)%3],x,G+.22,z,{t:.018})}
+}
+const fp=[];
+for(let a=2.25;a<3.45;a+=.13){const x=cos(a)*4.25,z=sin(a)*4.25;fp.push(V(x,0,z));add(B(.11,.5,.06),0xfffaf0,x,G+.24,z,{ry:-a+PI/2,t:.022})}
+for(const y of[G+.16,G+.36])add(tube(fp.map(v=>V(v.x,y,v.z)),.028),0xfffaf0,0,0,0,{t:.015});
+const clouds=[[0,8.4],[2.1,7.8],[4.2,9]].map(([a,y])=>{const g=group(0,y,0),c=group(cos(a)*9,0,sin(a)*9,g);
+  for(const[x,y,r]of[[0,0,.62],[.65,-.1,.45],[-.65,-.12,.42],[.2,.3,.45]])add(S(r),0xffffff,x,y,0,{p:c,t:.035}).castShadow=false;
+  g.rotation.y=a;return g});
+
+/* 镜头和动画 */
+const ctl=new T.OrbitControls(cam,R.domElement);
+ctl.target.set(0,1.2,0);
+const dist=min(90,max(32,9.6/(Math.tan(PI*35/360)*(W/Hh))));
+cam.position.set(.5,.55,.75).normalize().multiplyScalar(dist).add(ctl.target);
+ctl.enableDamping=true;ctl.enablePan=false;ctl.minDistance=12;ctl.maxDistance=100;ctl.maxPolarAngle=PI*.47;
+ctl.autoRotate=!matchMedia('(prefers-reduced-motion: reduce)').matches;ctl.autoRotateSpeed=.7;
+ctl.addEventListener('start',()=>ctl.autoRotate=false);
+addEventListener('resize',()=>{cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();R.setSize(innerWidth,innerHeight)});
+R.shadowMap.autoUpdate=false;R.shadowMap.needsUpdate=true;
+const clock=new T.Clock();
+R.setAnimationLoop(()=>{
+  const t=clock.getElapsedTime();
+  boat.position.y=-.12+sin(t*1.6)*.05;boat.rotation.z=sin(t*1.2)*.03;
+  smoke.forEach((m,i)=>{const k=(t*.22+i/4)%1;m.position.set(.75+k*.5+sin(k*6)*.1,3.75+k*1.7,-.55);m.scale.setScalar(.45+sin(PI*k)*.75)});
+  foam.forEach((m,i)=>{const s=1+.016*sin(t*1.5+i*2);m.scale.set(s,1,s)});
+  clouds.forEach((g,i)=>g.rotation.y+=.0006*(1+i*.3));
+  ctl.update();R.render(scene,cam);
+});
+})();
+</script>
+</body>
+</html>
